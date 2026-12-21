@@ -46,7 +46,14 @@ function fmtDate(d: Date): string {
 }
 
 async function fetchCbr(url: string): Promise<CbrResponse | null> {
-  const res = await fetch(url);
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  } catch {
+    throw new Error(
+      'Нет соединения с API ЦБ (cbr-xml-daily.ru). Проверьте интернет или блокировку антивирусом/провайдером.',
+    );
+  }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Ошибка загрузки курсов: HTTP ${res.status}`);
   return (await res.json()) as CbrResponse;
