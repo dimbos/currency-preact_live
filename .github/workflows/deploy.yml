@@ -1,6 +1,9 @@
 name: Публикация на GitHub Pages
 
 on:
+  schedule:
+    # Раз в день в 15:23 МСК — после публикации курса ЦБ (~12:00 МСК)
+    - cron: '23 12 * * *'
   push:
     branches: [main]
   workflow_dispatch:
@@ -26,6 +29,10 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Обновить запасной rates.json с сайта ЦБ
+        run: node scripts/fetch-rates.mjs
+
       - run: npm run build
 
       - uses: actions/configure-pages@v5

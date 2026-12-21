@@ -17,10 +17,11 @@ export interface RatesResponse {
   rates: RubRates;
 }
 
-// Запросы всегда идут к живому API ЦБ:
+// Основной источник — живое API ЦБ:
 // - в dev-режиме — через прокси Vite (/cbr → cbr-xml-daily.ru), чтобы избежать
 //   блокировок антивируса/CORS на локальной машине;
 // - в продакшне — напрямую из браузера к cbr-xml-daily.ru.
+// Запасной источник — статический rates.json со своего домена (см. getRatesBundle).
 const API_BASE = import.meta.env.DEV ? '/cbr' : 'https://www.cbr-xml-daily.ru';
 
 interface CbrResponse {
@@ -108,16 +109,39 @@ async function fetchHistoryFor(target: Date): Promise<HistoryEntry> {
   throw new Error(`Нет данных ЦБ около даты ${requestedDate}`);
 }
 
+export interface StaticRates {
+  generatedAt: string;
+  today: RatesResponse;
+  history: HistoryEntry[];
+}
+
 export interface RatesBundle {
   today: RatesResponse;
   history: HistoryEntry[];
 }
 
-/** Всегда живое API ЦБ: свежие курсы при каждом открытии страницы.
- * При недоступности API ошибка пробрасывается и показывается пользователю. */
+async function getStaticRates(): Promise<RatesBundle> {
+  const res = await fetch(`${import.meta.env.BASE_URL}rates.json`);
+  if (!res.ok) throw new Error(`Нет rates.json: HTTP ${res.status}`);
+  const data = (await res.json()) as StaticRates;
+  return { today: data.today, history: data.history };
+}
+
+/** Приоритет — живое API ЦБ: свежие курсы при каждом открытии страницы.
+ * Если API недоступен (блокировка сетью/провайдером), используется rates.json
+ * со своего домена — снимок, обновляемый GitHub Actions раз в день.
+ * Ошибка показывается, только когда недоступны оба источника. */
 export async function getRatesBundle(): Promise<RatesBundle> {
-  const [today, history] = await Promise.all([getTodayRates(), getHistoryRates(5)]);
-  return { today, history };
+  try {
+    const [today, history] = await Promise.all([getTodayRates(), getHistoryRates(5)]);
+    return { today, history };
+  } catch (liveError) {
+    try {
+      return await getStaticRates();
+    } catch {
+      throw liveError;
+    }
+  }
 }
 
 export function formatRub(value: number): string {  return value.toLocaleString('ru-RU', {
