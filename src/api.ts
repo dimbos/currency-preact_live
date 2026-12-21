@@ -28,6 +28,8 @@ interface CbrResponse {
   Valute: Record<string, { Value: number; Nominal: number }>;
 }
 
+class CbrNetworkError extends Error {}
+
 function toRates(data: CbrResponse): RubRates {
   const rates = {} as RubRates;
   for (const c of CURRENCIES) {
@@ -50,7 +52,7 @@ async function fetchCbr(url: string): Promise<CbrResponse | null> {
   try {
     res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   } catch {
-    throw new Error(
+    throw new CbrNetworkError(
       'Нет соединения с API ЦБ (cbr-xml-daily.ru). Проверьте интернет или блокировку антивирусом/провайдером.',
     );
   }
@@ -89,7 +91,15 @@ async function fetchHistoryFor(target: Date): Promise<HistoryEntry> {
   for (let attempt = 0; attempt < 14; attempt++) {
     const day = fmtDate(d);
     const [yyyy, mm, dd] = day.split('-');
-    const data = await fetchCbr(`${API_BASE}/archive/${yyyy}/${mm}/${dd}/daily_json.js`);
+    let data: CbrResponse | null = null;
+    try {
+      data = await fetchCbr(`${API_BASE}/archive/${yyyy}/${mm}/${dd}/daily_json.js`);
+    } catch (e) {
+      // У ответов 404 API не отдаёт CORS-заголовки, поэтому в браузере
+      // отсутствие архива за выходной/праздник выглядит как сетевая ошибка.
+      // Отличить её от реального обрыва связи нельзя — считаем день пустым.
+      if (!(e instanceof CbrNetworkError)) throw e;
+    }
     if (data) {
       return { requestedDate, date: data.Date.slice(0, 10), rates: toRates(data) };
     }
